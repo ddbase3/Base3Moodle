@@ -143,3 +143,18 @@ requirements where applicable, access to identity and capability metadata,
 account lifecycle, configured authentication services, audit logs, retention,
 backup erasure and privacy rights in the actual Moodle environment. Native
 Moodle integration tests are required in addition to isolated PHP tests.
+
+## Classmap authorization test fixture
+
+The Moodle authorization smoke enumerates only its synthetic in-process
+class registry. The test-only contract alignment does not create sessions,
+inspect real users, resolve production services, change grants, persist data
+or introduce new processing, recipients, transfers or retention.
+
+## Shared audience dialog smoke
+
+The test uses the real shared presentation and language catalog over synthetic
+users, in-memory settings and an isolated in-memory session. It verifies
+request protection and the unchanged host settings authority without accessing
+real accounts or creating a new production endpoint, store, recipient or
+retention policy.

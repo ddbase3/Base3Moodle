@@ -260,3 +260,20 @@ checks cannot be performed from an isolated PHP test harness.
 
 See `PRIVACY.md` for data categories, retained host data, deletion boundaries
 and deployment-specific validation requirements.
+
+## Classmap authorization smoke fixture
+
+The Moodle authorization smoke fixture implements the current CoreFoundation
+IClassMap discovery methods getInterfaces and getClassesByInterface using
+its existing synthetic registry. It enumerates indexed interfaces and
+registered concrete classes without instantiating services. The smoke checks
+known group discovery and an unknown interface before the existing authorization
+assertions. Production discovery and authorization are unchanged.
+
+## Shared audience dialog smoke
+
+The authorization smoke renders ClientStack through the real MvcView with
+the owning module English language catalog. It exercises the current grid
+and selected-dialog requests, valid and invalid CSRF handling, and persisted
+audiences instead of the obsolete bulk form and server success text. Existing
+host authorization and storage checks remain active.

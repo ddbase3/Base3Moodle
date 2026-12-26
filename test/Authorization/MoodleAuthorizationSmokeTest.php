@@ -1,11 +1,14 @@
 <?php declare(strict_types=1);
 
+ob_start();
+
 /** Run without Moodle: php modules/Base3Moodle/test/Authorization/MoodleAuthorizationSmokeTest.php */
 
 use Base3\Base3Moodle\Test\Support\TestMap;
 use Base3\Base3Moodle\Test\Support\TestSettingsStore;
 use Base3\Base3Moodle\Test\Support\SmokeMoodleDatabase;
 use Base3\Base3Moodle\Test\Support\SmokeTemplateRenderer;
+use Base3\Base3Moodle\Test\Support\SmokeAudienceSession;
 
 $modules = dirname(__DIR__, 3);
 spl_autoload_register(static function(string $class) use ($modules): void {
@@ -15,7 +18,7 @@ spl_autoload_register(static function(string $class) use ($modules): void {
 	if (is_file($path)) require_once $path;
 });
 
-foreach (['context', 'context_system', 'TestMap', 'TestSettingsStore', 'SmokeMoodleDatabase', 'SmokeTemplateRenderer'] as $fixture) {
+foreach (['context', 'context_system', 'TestMap', 'TestSettingsStore', 'SmokeMoodleDatabase', 'SmokeTemplateRenderer', 'SmokeAudienceSession'] as $fixture) {
 	require_once __DIR__ . '/../Support/' . $fixture . '.php';
 }
 
@@ -67,6 +70,12 @@ $map->registry[\Base3\CoreFoundation\Usermanager\Api\IGroup::class] = [
 	new \Base3\Base3Moodle\Group\MoodleAdministrationGroup(), new \Base3\Base3MoodleLab\Group\MoodleLabDevelopmentGroup()
 ];
 $map->registry[\Base3\CoreFoundation\Authorization\Api\IFeature::class] = [new \Base3\ClientStack\GlobalChatbotLauncher\GlobalChatbotLauncherFeature(new \Base3\Core\Translation\NoTranslation\NoTranslation())];
+check(in_array(\Base3\CoreFoundation\Usermanager\Api\IGroup::class, $map->getInterfaces(), true), 'Fixture lists registered group interface');
+check(
+	in_array(\Base3\Core\Usermanager\Definition\Base3AuthenticatedGroup::class, $map->getClassesByInterface(\Base3\CoreFoundation\Usermanager\Api\IGroup::class), true),
+	'Fixture lists registered group classes without instantiation'
+);
+check($map->getClassesByInterface('MissingFixtureInterface') === [], 'Fixture has no implementations for an unknown interface');
 check(!class_exists(\Base3\Base3Moodle\Group\MoodleAnonymousGroup::class)
 	&& !class_exists(\Base3\Base3Moodle\Group\MoodleAuthenticatedGroup::class),
 	'Moodle reuses the canonical Framework anonymous and authenticated groups');
@@ -200,27 +209,73 @@ check($store->saves === $previousSaves + 1 && $features->getAudience(new \Base3\
 check(\Base3\ClientStack\Display\AuthorizationGroupsDisplay::getName() === 'authorizationgroupsdisplay'
 	&& \Base3\ClientStack\Display\AuthorizationFeaturesDisplay::getName() === 'authorizationfeaturesdisplay',
 	'both shared ClientStack display classes are used unchanged');
-$renderer = new SmokeTemplateRenderer();
-$sharedTemplates = $modules . '/ClientStack/tpl/Display/';
-$groupHtml = $renderer->render($sharedTemplates . 'AuthorizationGroupsDisplay.php', array_merge(
-	$admin->getGroupView(), ['endpoint' => '/local/base3/ajax.php', 'csrf' => 'test-token', 'translations' => [], 'message' => '']
-));
-check(str_contains($groupHtml, 'data-base3-display="authorizationgroupsdisplay"')
-	&& str_contains($groupHtml, 'base3_default_group') && str_contains($groupHtml, 'base3_group_csrf'),
-	'common groups template renders current Moodle groups with shared controls');
-$featureHtml = $renderer->render($sharedTemplates . 'AuthorizationFeaturesDisplay.php', array_merge(
-	$admin->getFeatureView(), ['endpoint' => '/local/base3/ajax.php', 'csrf' => 'test-token', 'translations' => [], 'message' => '']
-));
-check(str_contains($featureHtml, 'data-base3-display="authorizationfeaturesdisplay"')
-	&& str_contains($featureHtml, 'base3_feature_csrf') && str_contains($featureHtml, 'globalchatbotlauncherfeature'),
-	'common features template renders persisted Moodle audiences');
+// Discover the real protected settings features before creating the display authority.
+$translation = new \Base3\Core\Translation\NoTranslation\NoTranslation();
+$map->registry[\Base3\CoreFoundation\Authorization\Api\IFeature::class][] = new \Base3\ClientStack\SettingsTab\AuthorizationgroupsSettingsTab($translation, $service);
+$map->registry[\Base3\CoreFoundation\Authorization\Api\IFeature::class][] = new \Base3\ClientStack\SettingsTab\AuthorizationfeaturesSettingsTab($translation, $service);
+$displayAuthorization = new \Base3\Base3Moodle\Authorization\MoodleAuthorizationService(
+	$roleMatchedUsermanager, $map, $evaluator, $features
+);
+$session = new SmokeAudienceSession();
+$links = new \Base3\Core\LinkTarget\Standard\StandardLinkTargetService();
+$assets = new \Base3\Core\BaseAssetResolver();
+$renderGroups = static function() use ($displayAuthorization, $admin, $session, $links, $assets): string {
+	http_response_code(200);
+	return (new \Base3\ClientStack\Display\AuthorizationGroupsDisplay(
+		$displayAuthorization, $admin, \Base3\Core\Request::fromGlobals(), $session, new SmokeTemplateRenderer(), $links, $assets
+	))->getOutput('html', true);
+};
+$renderFeatures = static function() use ($displayAuthorization, $admin, $session, $links, $assets): string {
+	http_response_code(200);
+	return (new \Base3\ClientStack\Display\AuthorizationFeaturesDisplay(
+		$displayAuthorization, $admin, \Base3\Core\Request::fromGlobals(), $session, new SmokeTemplateRenderer(), $links, $assets
+	))->getOutput('html', true);
+};
+$_GET = [];
+$_POST = [];
+$groupHtml = $renderGroups();
+check(http_response_code() === 200 && str_contains($groupHtml, 'data-base3-display="authorizationgroupsdisplay"')
+	&& str_contains($groupHtml, 'marketing') && str_contains($groupHtml, 'data-group-rows'),
+	'common groups grid renders current Moodle groups with shared controls');
+$_POST = ['base3_group_action' => 'fallback_form', 'base3_group_csrf' => $session->get('authorization.groups.csrf')];
+$fallbackHtml = $renderGroups();
+check(http_response_code() === 200 && str_contains($fallbackHtml, 'data-group-editor')
+	&& str_contains($fallbackHtml, 'name="base3_default_group"') && str_contains($fallbackHtml, 'name="base3_group_csrf"'),
+	'common groups display renders the protected fallback dialog');
+$_POST = [];
+$featureHtml = $renderFeatures();
+check(http_response_code() === 200 && str_contains($featureHtml, 'data-base3-display="authorizationfeaturesdisplay"')
+	&& str_contains($featureHtml, 'globalchatbotlauncherfeature') && str_contains($featureHtml, 'data-feature-rows'),
+	'common features grid renders persisted Moodle audiences');
+$_POST = [
+	'base3_feature_action' => 'edit', 'base3_feature_name' => 'globalchatbotlauncherfeature',
+	'base3_feature_csrf' => $session->get('authorization.features.csrf')
+];
+$featureEditor = $renderFeatures();
+check(http_response_code() === 200 && str_contains($featureEditor, 'data-feature-editor')
+	&& str_contains($featureEditor, 'name="base3_feature_name" value="globalchatbotlauncherfeature"')
+	&& str_contains($featureEditor, 'name="base3_feature_csrf"'),
+	'common features display renders the selected Moodle audience editor');
+$previousSaves = $store->saves;
+$_POST = [
+	'base3_feature_action' => 'save', 'base3_feature_name' => 'globalchatbotlauncherfeature',
+	'base3_feature_csrf' => 'invalid',
+	'base3_feature_rules' => ['globalchatbotlauncherfeature' => [['kind'=>'group', 'value'=>'development']]]
+];
+check($renderFeatures() === '' && http_response_code() === 403 && $store->saves === $previousSaves,
+	'invalid CSRF token cannot save a Moodle feature audience');
+$_POST['base3_feature_csrf'] = $session->get('authorization.features.csrf');
+$before = array_column($admin->getFeatureView()['rows'], 'rules', 'name');
+$saved = $renderFeatures();
+$after = array_column($admin->getFeatureView()['rows'], 'rules', 'name');
+check(http_response_code() === 200 && str_contains($saved, 'data-base3-display="authorizationfeaturesdisplay"')
+	&& $store->saves === $previousSaves + 1 && $after === $before,
+	'selected Moodle feature save preserves all other audiences');
+$_POST = [];
 echo "Moodle shared administration contract and templates OK.\n";
 
 // A native Moodle site administrator with the exact project bootstrap login must
 // be able to open the shared Features tab without a preexisting audience override.
-$map->registry[\Base3\CoreFoundation\Authorization\Api\IFeature::class][] = new \Base3\ClientStack\SettingsTab\AuthorizationfeaturesSettingsTab(
-	new \Base3\Core\Translation\NoTranslation\NoTranslation(), $service
-);
 $bootstrapStore = new TestSettingsStore();
 $bootstrapFeatures = new \Base3\Base3Moodle\Service\MoodleFeatureConfiguration($bootstrapStore, $evaluator, $map);
 $bootstrapGroups = new \Base3\Base3Moodle\Service\MoodleGroupConfiguration($bootstrapStore, $map, $evaluator, $bootstrapFeatures);
@@ -238,5 +293,4 @@ $featuresTab = new \Base3\ClientStack\SettingsTab\AuthorizationfeaturesSettingsT
 );
 check($featuresTab->isVisible(), 'native Moodle administrator with fixed development membership sees the shared Features tab');
 $USER = $originalUser;
-
-
+ob_end_flush();

@@ -2,12 +2,14 @@
 
 namespace Base3\Base3Moodle\Test\Support;
 
-final class SmokeTemplateRenderer {
-	public array $_ = [];
-	public function render(string $file, array $data): string {
-		$this->_ = $data;
-		ob_start();
-		try { require $file; return (string)ob_get_clean(); }
-		catch (\Throwable $error) { ob_end_clean(); throw $error; }
+use Base3\Core\Configuration\ArrayConfiguration;
+use Base3\Core\Language\SingleLang\SingleLang;
+use Base3\Core\MvcView;
+
+/** Real shared view with a fixed test language, including the owning module bricks. */
+final class SmokeTemplateRenderer extends MvcView {
+
+	public function __construct() {
+		parent::__construct(new SingleLang(new ArrayConfiguration(['language' => ['main' => 'en']])));
 	}
 }
